@@ -156,7 +156,6 @@ docs/lab-validation.md    full write-up, evidence, scope limits
 lab/                      scripted lab build
 tests/                    focused + end-to-end tests
 evidence/                 recorded runs, incl. the patched-control negative
-media/                    teaser video
 ```
 
 ## Remediation
