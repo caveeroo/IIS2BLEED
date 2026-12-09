@@ -10,7 +10,7 @@
 
 ## The bug
 
-A malformed HTTP/2 multi-range request leaves `HTTP.sys` with a stale part count. The response is framed with a wrapped `Content-Range` of the form `N-(N-2)/total` and carries `N` bytes from **past the end** of the cached file — straight out of the adjacent heap block.
+A malformed HTTP/2 multi-range request leaves `HTTP.sys` with a stale part count. The response is framed with a wrapped `Content-Range` of the form `N-(N-2)/total` and carries `N` bytes from **past the end** of the cached file — straight out of the adjacent heap block. HTTP/3 is built by the same `http.sys` function and is affected too; this PoC implements the HTTP/2 path only.
 
 ## What you get
 
@@ -23,6 +23,8 @@ Any cached static file serves as the vehicle. Point the PoC at a host speaking H
 ### 2. `web.config` secrets - a matter of placement
 
 Reaching the file at all comes down to the 8.3 alias. Request filtering rejects `web.config` by name, but `WEB~1.CON` passes it: IIS caches the file and then 404s, but the cached copy is what the over-read reads. Short-name generation is on by default on the system volume.
+
+This route has one more requirement: `runAllManagedModulesForAllRequests` must not be `true`. When it is, ASP.NET handles the short-name request and rejects it *before* IIS caches the file, so `web.config` never enters the cache this way. Note this only closes the `web.config` route — the over-read and other cached files (tier 1) keep leaking regardless.
 
 What remains is aim. The over-read sees exactly one thing: the heap block immediately after the vehicle's cached buffer. `web.config` has to occupy that block, and its size is what puts it there — roughly 57 KB in the lab. An earlier run against a 230-byte config leaked the heap just as reliably and never yielded a byte of the file.
 
@@ -44,8 +46,6 @@ Here the target has to have made a specific choice:
 **The `machineKey` must be hardcoded in `web.config`.** Auto-generated keys are derived per application and never written to the file, so no amount of over-reading will surface them. Exposure is limited to applications that pin an explicit `<machineKey validationKey="..." decryptionKey="...">` — web farms, load-balanced deployments, and products that need one key across nodes.
 
 Given that, a leaked `validationKey` signs `__VIEWSTATE`, and ASP.NET deserializes any ViewState whose MAC checks out. Without it, tiers 1 and 2 are unaffected; there is simply no key to recover.
-
-> One condition spans the whole chain: `runAllManagedModulesForAllRequests` must not be `true`, or static files route through managed modules and off the cached path the vehicle depends on.
 
 ## What this PoC does
 
@@ -157,6 +157,12 @@ lab/                      scripted lab build
 tests/                    focused + end-to-end tests
 evidence/                 recorded runs, incl. the patched-control negative
 ```
+
+## Credits
+
+The vulnerability was discovered by **Pietro Foroni** (HWG Sababa) and weaponized in partnership with **Daniele Farronato** (HWG Sababa) and **Alessio Dalla Piazza** (Equixly). The full technical write-up is published at [iis2bleed.com](https://iis2bleed.com/), and the vendor advisory is [MSRC CVE-2026-145705](https://msrc.microsoft.com/update-guide/vulnerability/CVE-2026-145705).
+
+This repository is an independent reproduction and lab validation of that disclosed bug — not an original discovery. Its contribution is a GET-only PoC that stops at verifying the leaked `validationKey` against the live application's own ViewState, with a reproducible lab, a patched-build negative control, and tests.
 
 ## Remediation
 
