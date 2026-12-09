@@ -1,8 +1,7 @@
-<h1 align="center">iis2bleed</h1>
+<h1 align="center">IIS2BLEED</h1>
 
 <p align="center">
   Pre-authentication memory disclosure in the Windows <code>HTTP.sys</code> kernel driver.<br>
-  <strong>CVE-2026-145705</strong> &middot; patched 2026-12-08 &middot; proof of concept
 </p>
 
 <p align="center">
@@ -11,43 +10,46 @@
 
 ## The bug
 
-A malformed HTTP/2 multi-range request leaves `HTTP.sys` with a stale part count. The response is framed with a wrapped `Content-Range` of the form `N-(N-2)/total` and carries `N` bytes from **past the end** of the cached file straight out of the adjacent heap block.
+A malformed HTTP/2 multi-range request leaves `HTTP.sys` with a stale part count. The response is framed with a wrapped `Content-Range` of the form `N-(N-2)/total` and carries `N` bytes from **past the end** of the cached file — straight out of the adjacent heap block.
 
 ## What you get
 
-The three tiers are very different in how conditional they are.
+Three tiers of impact, depending on the environment.
 
-### 1. Memory disclosure is guaranteed
+### 1. Memory disclosure - always
 
-Any cached static file works as the vehicle. Point the PoC at a server speaking HTTP/2 and the over-read reproduces. Whatever occupies the heap block behind that file comes back in the response body.
+Any cached static file serves as the vehicle. Point the PoC at a host speaking HTTP/2 and the over-read reproduces. Whatever sits in the heap block behind that file comes back in the response body; the application does not have to cooperate in any way.
 
-### 2. `web.config` secrets is straightforward
+### 2. `web.config` secrets - a matter of placement
 
-Request filtering blocks `web.config` by name, so it is never served. Its 8.3 alias `WEB~1.CON` is **not** on that list. IIS caches the file and *then* returns 404, which is exactly what the over-read reaches. 8.3 name generation is on by default on the system volume.
+Reaching the file at all comes down to the 8.3 alias. Request filtering rejects `web.config` by name, but `WEB~1.CON` passes it: IIS caches the file and then 404s, but the cached copy is what the over-read reads. Short-name generation is on by default on the system volume.
 
-Size the file so it lands behind the vehicle and the contents come out verbatim. In the recorded run:
+What remains is aim. The over-read sees exactly one thing: the heap block immediately after the vehicle's cached buffer. `web.config` has to occupy that block, and its size is what puts it there — roughly 57 KB in the lab. An earlier run against a 230-byte config leaked the heap just as reliably and never yielded a byte of the file.
+
+Line it up and the file comes back as plain text, unmodified:
 
 ```
 [+] connectionString at tail+126: Server=sql-lab01.corp.local;Database=ShopProd;User ID=shop_app;Password=...
 [+] machineKeyElement  at tail+399: <machineKey validationKey="B4F1AD0C..." decryptionKey="CB0FFB63..."
 ```
 
-Connection strings, database passwords, API keys, anything else in the file. **This part is reliable.**
+`tail+N` is the offset within the out-of-bounds bytes.
 
-### 3 &middot; Remote code execution — conditional
+Connection strings, database passwords, API keys — in cleartext, exactly as the file stores them.
 
-This is the only tier with a real precondition, and it is a sharp one:
+### 3. Remote code execution - depends on the environment
 
-> **The `machineKey` must be hardcoded in `web.config`.**
-> Auto-generated keys are derived per-application and never written to the file, so no amount of over-reading will expose them. Only applications that pin an explicit `<machineKey validationKey="..." decryptionKey="...">` are exposed — in practice web farms, load-balanced deployments, and products that require a fixed key across nodes.
+Here the target has to have made a specific choice:
 
-Where that holds, a leaked `validationKey` signs `__VIEWSTATE`, and ASP.NET deserializes any ViewState carrying a valid MAC. Where it does not, you still get tier 1 and tier 2 — you just do not get a key.
+**The `machineKey` must be hardcoded in `web.config`.** Auto-generated keys are derived per application and never written to the file, so no amount of over-reading will surface them. Exposure is limited to applications that pin an explicit `<machineKey validationKey="..." decryptionKey="...">` — web farms, load-balanced deployments, and products that need one key across nodes.
 
-One more condition applies to the whole chain: `runAllManagedModulesForAllRequests` must not be `true`, since that routes static files through managed modules and off the cached path the vehicle depends on.
+Given that, a leaked `validationKey` signs `__VIEWSTATE`, and ASP.NET deserializes any ViewState whose MAC checks out. Without it, tiers 1 and 2 are unaffected; there is simply no key to recover.
 
-## What this PoC proves, and what it does not
+> One condition spans the whole chain: `runAllManagedModulesForAllRequests` must not be `true`, or static files route through managed modules and off the cached path the vehicle depends on.
 
-It takes the chain as far as evidence allows and stops there.
+## What this PoC does
+
+It carries the chain as far as the evidence goes, and stops before RCE.
 
 | Step | Status |
 |---|---|
@@ -55,11 +57,11 @@ It takes the chain as far as evidence allows and stops there.
 | `web.config` disclosure | **confirmed** |
 | `machineKey` recovered | **confirmed** |
 | Leaked key is the live ViewState signing key | **confirmed** |
-| Code execution | **not tested** |
+| Code execution | **not implemented** |
 
-`--verify-page` proves the fourth row cryptographically: it recomputes a real page's own `__VIEWSTATE` MAC using the leaked key, offline. A byte-exact match means the key signs that application's ViewState.
+`--verify-page` proves the fourth row cryptographically by recomputing a real page's own `__VIEWSTATE` MAC using the leaked key, offline. A byte-exact match means the key signs that application's ViewState.
 
-That is a major prerequisite for ViewState deserialization RCE. It is not RCE, and this PoC does not claim it is. It does not establish that a crafted ViewState would be accepted, that the encryption parameters work, that `ViewStateUserKey` or other per-user modifiers are satisfied, that a compatible deserialization gadget is reachable, or that anything executed.
+A verified signing key is a major prerequisite, not RCE. Whether a crafted ViewState is accepted, whether the encryption parameters line up, `ViewStateUserKey`, and gadget availability all remain unverified here.
 
 **Every request it sends is a `GET`.** It constructs, signs and delivers nothing. A successful run reports exactly that:
 
@@ -83,7 +85,7 @@ uv run iis2bleed.py https://host/ --probe
 # leak web.config
 uv run iis2bleed.py https://host/app/ --file web.config
 
-# full chain, with key verification and a machine-readable report
+# full chain, with key verification
 uv run iis2bleed.py https://host/app/ --file web.config \
     --vehicle /app/static.bin \
     --verify-page /app/default.aspx \
@@ -92,13 +94,19 @@ uv run iis2bleed.py https://host/app/ --file web.config \
 
 | Flag | Purpose |
 |---|---|
+| `--probe` | only check whether the targets speak HTTP/2 |
 | `--vehicle PATH` | pin the over-read vehicle instead of discovering one |
-| `--file PATH` | target file to pull from the cache (default `web.config`) |
+| `--file PATH[,PATH...]` | target files, comma-separated (default `web.config`) |
+| `--shortname NAME` | 8.3 alias to request (default `WEB~1.CON`) |
 | `--verify-page PATH` | ASP.NET page used to verify a leaked `machineKey` |
+| `--expect TEXT` | marker that must appear only in an out-of-bounds tail |
 | `--save-leak FILE` | write each validated out-of-bounds tail |
 | `--save-file FILE` | write extracted target-file regions |
 | `--hosts FILE` | run several targets, one URL per line |
-| `--json FILE` | machine-readable report |
+| `--json FILE` | machine-readable report, one file per host |
+| `--verbose` | log every sweep request and `Content-Range` part |
+
+`--timeout`, `--max-body` and `--insecure` tune the per-request budget and TLS verification.
 
 Exit status is `0` when a finding is confirmed, `1` otherwise, `2` on usage error.
 
