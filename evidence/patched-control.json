@@ -1,0 +1,55 @@
+{
+  "target": "192.168.56.101:443",
+  "vulnerable_signature": false,
+  "target_marker_observed": false,
+  "rce_ready": false,
+  "leaks": {},
+  "findings": [],
+  "samples": [],
+  "machine_key_assessments": [],
+  "file_region_samples": [],
+  "file_regions": [],
+  "vehicles_tried": [
+    {
+      "path": "/iis2bleed/vehicle.bin",
+      "qualified": true,
+      "placement": [
+        {
+          "path": "/iis2bleed/WEB~1.CON",
+          "statuses": [
+            404,
+            404
+          ]
+        },
+        {
+          "path": "/iis2bleed/WEB~2.CON",
+          "statuses": [
+            404,
+            404
+          ]
+        },
+        {
+          "path": "/iis2bleed/web.config",
+          "statuses": [
+            404,
+            404
+          ]
+        }
+      ],
+      "size": 131072,
+      "cache_statuses": [
+        200,
+        200
+      ],
+      "vehicle_sha256": "ce834efb3635fdfe0a37c3f5d4df8e0391a156e31e143c5c72de25761f71c9b6",
+      "sweep": {
+        "reqs": 14,
+        "ok206": 14,
+        "stale": 0,
+        "reset": 0,
+        "err": 0,
+        "no206": 0
+      }
+    }
+  ]
+}
