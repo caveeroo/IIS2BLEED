@@ -12,6 +12,8 @@
 
 A malformed HTTP/2 multi-range request leaves `HTTP.sys` with a stale part count. The response is framed with a wrapped `Content-Range` of the form `N-(N-2)/total` and carries `N` bytes from **past the end** of the cached file — straight out of the adjacent heap block. HTTP/3 is built by the same `http.sys` function and is affected too; this PoC implements the HTTP/2 path only.
 
+Independent lab reconstruction and detection rules: [CVE-2026-145705 leaks the IIS machineKey via one stale range slot](https://ahmedmemon.io/posts/iis2bleed-cve-2026-145705/) and [detection rules](https://ahmedmemon.io/detection/#cve-2026-145705).
+
 ## What you get
 
 Three tiers of impact, depending on the environment.
